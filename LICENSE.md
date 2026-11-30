@@ -1,9 +1,9 @@
 # License
 
 This software (the `wav-loader` library and all accompanying files in this
-repository) was written in its entirety by Z.ai's GLM-5.3, an artificial
-intelligence model. To the maximum extent permitted by applicable law, no
-copyright or related rights are claimed over this work.
+repository) was written in its entirety by various LLMs. To the maximum
+extent permitted by applicable law, no copyright or related rights are 
+claimed over this work.
 
 ## Public domain dedication
 

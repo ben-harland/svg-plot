@@ -25,6 +25,7 @@ struct AxisConfig {
   double start = 0.0;         ///< value at the axis origin
   double end = 1.0;           ///< value at the end of the axis
   int markings = 6;           ///< number of tick marks along the axis
+  int subdivisions = 0;       ///< minor lines between adjacent ticks
   bool logarithmic = false;   ///< logarithmic scale (start/end must be > 0)
   std::string label;          ///< axis title, drawn next to the axis
   std::string tickFormat = "%g"; ///< printf format for tick labels
@@ -36,6 +37,7 @@ struct Style {
   double heightInches = 6.0;       ///< image height in inches (4:3 by default)
   Color background = Color("#ffffff");
   Color gridColor = Color("#dddddd");
+  Color subdivisionColor = Color("");
   Color axisColor = Color("#333333");
   Color textColor = Color("#000000");
   std::vector<Color> seriesColors = {
@@ -67,13 +69,6 @@ inline std::string FormatTick(const std::string &format, double value) {
   return std::string(buffer);
 }
 
-/// Formats a tick label on a logarithmic axis as 10^k.
-inline std::string FormatLogTick(double exponent) {
-  std::ostringstream out;
-  out << "10^" << static_cast<int>(lround(exponent));
-  return out.str();
-}
-
 /// Escapes text so it is safe inside SVG/XML content.
 inline std::string EscapeXml(const std::string &text) {
   std::string out;
@@ -92,6 +87,14 @@ inline std::string EscapeXml(const std::string &text) {
 /// A two-axis plot rendered as an SVG image.
 class Plot {
 public:
+  struct ExtraLine {
+    double x1;
+    double y1;
+    double x2;
+    double y2;
+    Color color;
+  };
+
   Plot() {}
 
   /// Sets the configuration of the horizontal (X) axis.
@@ -125,6 +128,17 @@ public:
     _series.push_back(series);
   }
 
+  void AddLine(double x1, double y1, double x2, double y2,
+               const Color &color) {
+    ExtraLine line;
+    line.x1 = x1;
+    line.y1 = y1;
+    line.x2 = x2;
+    line.y2 = y2;
+    line.color = color;
+    _extraLines.push_back(line);
+  }
+
   /// Renders the plot and returns the SVG document as a string.
   std::string ToString() const {
     const double dpi = 96.0;
@@ -153,6 +167,8 @@ public:
     }
 
     WriteGridAndTicks(out, left, right, top, bottom);
+    WriteSubdivisions(out, left, right, top, bottom);
+    WriteExtraLines(out, left, right, top, bottom);
     WriteSeries(out, left, right, top, bottom);
     WriteAxisLines(out, left, right, top, bottom);
     WriteAxisLabels(out, left, right, top, bottom, height);
@@ -204,16 +220,36 @@ private:
   std::vector<double> TickValues(const AxisConfig &axis) const {
     std::vector<double> values;
     int count = axis.markings < 2 ? 2 : axis.markings;
-    for (int i = 0; i < count; i++) {
-      double t = static_cast<double>(i) / static_cast<double>(count - 1);
-      if (axis.logarithmic) {
-        double lo = log10(axis.start);
-        double hi = log10(axis.end);
-        values.push_back(pow(10.0, lo + t * (hi - lo)));
-      }
-      else {
+    if (!axis.logarithmic) {
+      for (int i = 0; i < count; i++) {
+        double t = static_cast<double>(i) / static_cast<double>(count - 1);
         values.push_back(axis.start + t * (axis.end - axis.start));
       }
+      return values;
+    }
+    const int firstExponent =
+        static_cast<int>(ceil(log10(axis.start) - 1e-12));
+    const int lastExponent =
+        static_cast<int>(floor(log10(axis.end) + 1e-12));
+    if (lastExponent < firstExponent) {
+      values.push_back(axis.start);
+      values.push_back(axis.end);
+      return values;
+    }
+    const int available = lastExponent - firstExponent + 1;
+    int step = 1;
+    if (available > count) {
+      step = static_cast<int>(ceil(static_cast<double>(available - 1) /
+                                   static_cast<double>(count - 1)));
+    }
+    int lastAdded = firstExponent - 1;
+    for (int exponent = firstExponent; exponent <= lastExponent;
+         exponent += step) {
+      values.push_back(pow(10.0, static_cast<double>(exponent)));
+      lastAdded = exponent;
+    }
+    if (lastAdded != lastExponent) {
+      values.push_back(pow(10.0, static_cast<double>(lastExponent)));
     }
     return values;
   }
@@ -231,9 +267,7 @@ private:
       out << "<line x1=\"" << x << "\" y1=\"" << bottom << "\" x2=\"" << x
           << "\" y2=\"" << (bottom + tickLength) << "\" stroke=\""
           << _style.axisColor.hex << "\" stroke-width=\"1\"/>\n";
-      std::string label = _xAxis.logarithmic
-                              ? FormatLogTick(log10(value))
-                              : FormatTick(_xAxis.tickFormat, value);
+      std::string label = FormatTick(_xAxis.tickFormat, value);
       out << "<text x=\"" << x << "\" y=\"" << (bottom + tickLength + 14)
           << "\" font-family=\"" << _style.fontFamily << "\" font-size=\""
           << _style.fontSize << "\" fill=\"" << _style.textColor.hex
@@ -249,13 +283,89 @@ private:
       out << "<line x1=\"" << (left - tickLength) << "\" y1=\"" << y
           << "\" x2=\"" << left << "\" y2=\"" << y << "\" stroke=\""
           << _style.axisColor.hex << "\" stroke-width=\"1\"/>\n";
-      std::string label = _yAxis.logarithmic
-                              ? FormatLogTick(log10(value))
-                              : FormatTick(_yAxis.tickFormat, value);
+      std::string label = FormatTick(_yAxis.tickFormat, value);
       out << "<text x=\"" << (left - tickLength - 4) << "\" y=\"" << (y + 4)
           << "\" font-family=\"" << _style.fontFamily << "\" font-size=\""
           << _style.fontSize << "\" fill=\"" << _style.textColor.hex
           << "\" text-anchor=\"end\">" << EscapeXml(label) << "</text>\n";
+    }
+  }
+
+  void WriteSubdivisions(std::ostringstream &out, double left, double right,
+                         double top, double bottom) const {
+    if (_xAxis.subdivisions <= 1 && _yAxis.subdivisions <= 1) {
+      return;
+    }
+    const bool useGridColor = _style.subdivisionColor.hex.empty();
+    const std::string color =
+        useGridColor ? _style.gridColor.hex : _style.subdivisionColor.hex;
+    const std::string opacity = useGridColor ? " stroke-opacity=\"0.5\"" : "";
+    const std::vector<double> xTicks = TickValues(_xAxis);
+    if (_xAxis.subdivisions > 1) {
+      const int divisions = _xAxis.subdivisions;
+      const double denominator =
+          _xAxis.logarithmic ? static_cast<double>(divisions - 1)
+                             : static_cast<double>(divisions);
+      for (size_t i = 0; i + 1 < xTicks.size(); ++i) {
+        const double low = xTicks[i];
+        const double high = xTicks[i + 1];
+        if (high <= low) {
+          continue;
+        }
+        for (int j = 1; j < divisions; ++j) {
+          const double fraction = static_cast<double>(j) / denominator;
+          const double value =
+              _xAxis.logarithmic
+                  ? low * (1.0 + (high / low - 1.0) * fraction)
+                  : low + (high - low) * fraction;
+          if (value < _xAxis.start || value > _xAxis.end) {
+            continue;
+          }
+          const double x = PixelX(value, left, right);
+          out << "<line x1=\"" << x << "\" y1=\"" << top << "\" x2=\"" << x
+              << "\" y2=\"" << bottom << "\" stroke=\"" << color
+              << "\" stroke-width=\"1\"" << opacity << "/>\n";
+        }
+      }
+    }
+    const std::vector<double> yTicks = TickValues(_yAxis);
+    if (_yAxis.subdivisions > 1) {
+      const int divisions = _yAxis.subdivisions;
+      const double denominator =
+          _yAxis.logarithmic ? static_cast<double>(divisions - 1)
+                             : static_cast<double>(divisions);
+      for (size_t i = 0; i + 1 < yTicks.size(); ++i) {
+        const double low = yTicks[i];
+        const double high = yTicks[i + 1];
+        if (high <= low) {
+          continue;
+        }
+        for (int j = 1; j < divisions; ++j) {
+          const double fraction = static_cast<double>(j) / denominator;
+          const double value =
+              _yAxis.logarithmic
+                  ? low * (1.0 + (high / low - 1.0) * fraction)
+                  : low + (high - low) * fraction;
+          if (value < _yAxis.start || value > _yAxis.end) {
+            continue;
+          }
+          const double y = PixelY(value, top, bottom);
+          out << "<line x1=\"" << left << "\" y1=\"" << y << "\" x2=\"" << right
+              << "\" y2=\"" << y << "\" stroke=\"" << color
+              << "\" stroke-width=\"1\"" << opacity << "/>\n";
+        }
+      }
+    }
+  }
+
+  void WriteExtraLines(std::ostringstream &out, double left, double right,
+                       double top, double bottom) const {
+    for (const ExtraLine &line : _extraLines) {
+      out << "<line x1=\"" << PixelX(line.x1, left, right) << "\" y1=\""
+          << PixelY(line.y1, top, bottom) << "\" x2=\""
+          << PixelX(line.x2, left, right) << "\" y2=\""
+          << PixelY(line.y2, top, bottom) << "\" stroke=\""
+          << line.color.hex << "\" stroke-width=\"1.5\"/>\n";
     }
   }
 
@@ -349,6 +459,7 @@ private:
   AxisConfig _yAxis;
   Style _style;
   std::vector<Series> _series;
+  std::vector<ExtraLine> _extraLines;
 };
 
 } // namespace svg_plot

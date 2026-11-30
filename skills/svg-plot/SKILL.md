@@ -1,6 +1,6 @@
 ---
 name: svg-plot
-description: Use when plotting data from a C++ application as an SVG image (line plots with two axes, linear or logarithmic, multiple series with a legend). Covers how to fetch the svg-plot single-header library and how to write plotting code with it.
+description: Use when plotting data from a C++ application as an SVG image (line plots with two axes, linear or logarithmic, multiple series with a legend, minor subdivisions and arbitrary reference lines). Covers how to fetch the svg-plot single-header library and how to write plotting code with it.
 ---
 
 # svg-plot
@@ -8,22 +8,22 @@ description: Use when plotting data from a C++ application as an SVG image (line
 svg-plot is a single-header C++ library that renders data plots as SVG
 images. Use it when a C++ program needs to produce a chart: it supports
 two-axis line plots, linear or logarithmic scales with arbitrary start/end
-values and tick counts, multiple data series in different colors with an
-automatic legend, and configurable styling (colors, fonts, margins, aspect
-ratio). It has no dependencies beyond the C++ standard library.
+values and tick counts, minor subdivision lines, arbitrary reference lines,
+multiple data series in different colors with an automatic legend, and
+configurable styling (colors, fonts, margins, aspect ratio). It has no
+dependencies beyond the C++ standard library.
 
 ## Getting the library
 
-The library lives at https://github.com/ben-harland/svg-plot. To add it to a
-project, download just the header:
+First, check if svg-plot.h already exists in the current project.
+
+If you can't find it locally, get it at https://github.com/ben-harland/svg-plot.
+To add it to a project, download just the header:
 
 ```sh
 curl -fsSL -o svg-plot.h \
   https://raw.githubusercontent.com/ben-harland/svg-plot/main/svg-plot/svg-plot.h
 ```
-
-(If the repository is already checked out locally, the header is at
-`svg-plot/svg-plot.h` inside the checkout.)
 
 Then `#include "svg-plot.h"` in the source file that draws the plot. There is
 nothing to compile or link separately; the header is self-contained. Any
@@ -76,14 +76,14 @@ Series names appear in the legend, so give them meaningful names.
 
 ### Logarithmic axes
 
-Set `logarithmic = true` on an axis. Start and end must be positive; tick
-labels are rendered as `10^k`:
+Set `logarithmic = true` on an axis. Start and end must be positive; ticks are
+placed at decade values within the range and labelled with their actual values:
 
 ```cpp
 svg_plot::AxisConfig x;
 x.start = 1.0;
 x.end = 1000.0;
-x.markings = 4;          // ticks at 10^0, 10^1, 10^2, 10^3
+x.markings = 4;          // ticks at 1, 10, 100, 1000
 x.logarithmic = true;
 x.label = "frequency (Hz)";
 plot.SetXAxis(x);
@@ -91,8 +91,37 @@ plot.SetXAxis(x);
 
 The two axes are independent: one can be log while the other is linear.
 
-Tick labels on a linear axis default to `%g` formatting; change
-`AxisConfig::tickFormat` to any printf format (e.g. `"%.2f"`).
+Tick labels default to `%g` formatting on both linear and logarithmic axes;
+change `AxisConfig::tickFormat` to any printf format (e.g. `"%.2f"`).
+
+### Subdivisions and reference lines
+
+Set `subdivisions` on an axis to add minor lines between its major ticks.
+Linear axes space them equally in value; log axes subdivide each decade, so
+10 subdivisions between the 10 and 100 ticks gives lines at 10, 20, ... 100.
+
+```cpp
+svg_plot::AxisConfig x;
+x.start = 1.0;
+x.end = 1000.0;
+x.markings = 4;
+x.subdivisions = 10;
+x.logarithmic = true;
+plot.SetXAxis(x);
+
+svg_plot::Style &style = plot.GetStyle();
+style.subdivisionColor = svg_plot::Color("#bbbbbb");
+```
+
+If `subdivisionColor` is left unset (empty hex string), subdivision lines use
+`gridColor` at 50% opacity; an explicit `subdivisionColor` is drawn fully
+opaque. Use `AddLine` for arbitrary reference lines. Coordinates are data
+values, so the library handles whatever scale each axis uses. These lines are
+drawn behind the series and do not appear in the legend:
+
+```cpp
+plot.AddLine(200.0, 0.0, 200.0, 100.0, svg_plot::Color("#d62728"));
+```
 
 ### Configuring the look
 
@@ -104,6 +133,7 @@ svg_plot::Style &style = plot.GetStyle();
 style.title = "Frequency response";        // optional plot title
 style.background = svg_plot::Color("#222831");
 style.gridColor = svg_plot::Color("#393e46");
+style.subdivisionColor = svg_plot::Color("#bbbbbb");
 style.axisColor = svg_plot::Color("#eeeeee");
 style.textColor = svg_plot::Color("#eeeeee");
 style.seriesColors = {svg_plot::Color("#ffd369")};  // palette for auto colors
